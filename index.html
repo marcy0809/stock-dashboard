@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>US Market Dashboard</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header>
+    <h1>📈 US Market Dashboard</h1>
+    <div id="last-updated">読み込み中...</div>
+  </header>
+
+  <main>
+    <!-- サマリーカード -->
+    <section class="cards" id="cards">
+      <div class="card" id="card-GSPC">
+        <div class="card-name">S&amp;P 500</div>
+        <div class="card-value">--</div>
+        <div class="card-change">--</div>
+        <div class="card-sub">--</div>
+      </div>
+      <div class="card" id="card-IXIC">
+        <div class="card-name">NASDAQ</div>
+        <div class="card-value">--</div>
+        <div class="card-change">--</div>
+        <div class="card-sub">--</div>
+      </div>
+      <div class="card" id="card-DJI">
+        <div class="card-name">Dow Jones</div>
+        <div class="card-value">--</div>
+        <div class="card-change">--</div>
+        <div class="card-sub">--</div>
+      </div>
+      <div class="card" id="card-VIX">
+        <div class="card-name">VIX <span class="badge">恐怖指数</span></div>
+        <div class="card-value">--</div>
+        <div class="card-change">--</div>
+        <div class="card-sub">--</div>
+      </div>
+    </section>
+
+    <!-- サマリーテキスト -->
+    <section class="summary-box">
+      <div class="summary-title">📊 マーケットサマリー</div>
+      <div id="summary-text">データを取得中...</div>
+    </section>
+
+    <!-- チャート -->
+    <section class="chart-section">
+      <div class="chart-tabs">
+        <button class="tab active" data-symbol="^GSPC">S&amp;P 500</button>
+        <button class="tab" data-symbol="^IXIC">NASDAQ</button>
+        <button class="tab" data-symbol="^DJI">Dow Jones</button>
+        <button class="tab" data-symbol="^VIX">VIX</button>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="priceChart"></canvas>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>データ提供: Yahoo Finance ／ 15分遅延 ／ 投資判断の根拠としないでください</p>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
