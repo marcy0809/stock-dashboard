@@ -61,6 +61,28 @@ function fmt(val, id) {
     : val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+// ── 翻訳（MyMemory 無料API） ──────────────────────────────────────
+
+async function translate(text) {
+  try {
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=en|ja`;
+    const res  = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    const json = await res.json();
+    return json.responseData?.translatedText ?? text;
+  } catch {
+    return text;
+  }
+}
+
+async function translateAll(items) {
+  return Promise.all(
+    items.map(async item => ({
+      ...item,
+      titleJa: await translate(item.title),
+    }))
+  );
+}
+
 // ── ニュース取得 ──────────────────────────────────────────────────
 
 async function fetchNews() {
@@ -86,7 +108,7 @@ async function fetchNews() {
 
 // ── サマリーテキスト生成 ──────────────────────────────────────────
 
-function buildSummary(newsItems = []) {
+async function buildSummary(newsItems = []) {
   // 相場状況
   const marketLines = [];
   for (const idx of INDICES) {
@@ -145,8 +167,12 @@ function buildSummary(newsItems = []) {
     ).slice(0, 5);
     const display = relevant.length >= 2 ? relevant : newsItems.slice(0, 5);
 
-    const newsHtml = display.map(n =>
-      `<li><a href="${n.link}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none">${n.title}</a> <span style="color:var(--muted);font-size:0.75rem">— ${n.source}</span></li>`
+    const translated = await translateAll(display);
+    const newsHtml = translated.map(n =>
+      `<li>
+        <a href="${n.link}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none;font-weight:500">${n.titleJa}</a>
+        <div style="color:var(--muted);font-size:0.75rem;margin-top:2px">${n.title} — ${n.source}</div>
+      </li>`
     ).join('');
 
     analysisHtml = `
@@ -267,7 +293,7 @@ async function loadAll() {
   });
 
   const newsItems = await fetchNews();
-  buildSummary(newsItems);
+  await buildSummary(newsItems);
   drawChart(activeSymbol);
 
   const now = new Date().toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' });
