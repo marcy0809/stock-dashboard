@@ -3,10 +3,17 @@
 const PROXY = 'https://corsproxy.io/?';
 
 const INDICES = [
-  { symbol: '^GSPC', id: 'GSPC', name: 'S&P 500',   color: '#5c9eff' },
-  { symbol: '^IXIC', id: 'IXIC', name: 'NASDAQ',    color: '#7c83fd' },
-  { symbol: '^DJI',  id: 'DJI',  name: 'Dow Jones', color: '#26a69a' },
-  { symbol: '^VIX',  id: 'VIX',  name: 'VIX',       color: '#ef9a5c' },
+  { symbol: '^GSPC', id: 'GSPC', name: 'S&P 500',   color: '#2563eb' },
+  { symbol: '^IXIC', id: 'IXIC', name: 'NASDAQ',    color: '#4f46e5' },
+  { symbol: '^DJI',  id: 'DJI',  name: 'Dow Jones', color: '#0891b2' },
+  { symbol: '^VIX',  id: 'VIX',  name: 'VIX',       color: '#d97706' },
+];
+
+const NEWS_FEEDS = [
+  { name: 'Reuters Business', url: 'https://feeds.reuters.com/reuters/businessNews' },
+  { name: 'CNBC Finance',     url: 'https://www.cnbc.com/id/10000664/device/rss/rss.html' },
+  { name: 'MarketWatch',      url: 'https://feeds.marketwatch.com/marketwatch/topstories/' },
+  { name: 'Yahoo Finance',    url: 'https://finance.yahoo.com/news/rssindex' },
 ];
 
 let chart = null;
@@ -54,39 +61,109 @@ function fmt(val, id) {
     : val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+// ── ニュース取得 ──────────────────────────────────────────────────
+
+async function fetchNews() {
+  const items = [];
+  const results = await Promise.allSettled(
+    NEWS_FEEDS.map(async feed => {
+      const url = PROXY + encodeURIComponent(feed.url);
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      const text = await res.text();
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(text, 'text/xml');
+      return Array.from(doc.querySelectorAll('item')).slice(0, 4).map(item => ({
+        source: feed.name,
+        title: item.querySelector('title')?.textContent?.trim() ?? '',
+        link:  item.querySelector('link')?.textContent?.trim() ?? '',
+        date:  item.querySelector('pubDate')?.textContent?.trim() ?? '',
+      }));
+    })
+  );
+  results.forEach(r => { if (r.status === 'fulfilled') items.push(...r.value); });
+  return items.filter(i => i.title).slice(0, 12);
+}
+
 // ── サマリーテキスト生成 ──────────────────────────────────────────
 
-function buildSummary() {
-  const lines = [];
+function buildSummary(newsItems = []) {
+  // 相場状況
+  const marketLines = [];
   for (const idx of INDICES) {
     const result = allData[idx.symbol];
     if (!result) continue;
-    const meta = result.meta;
-    const quotes= result.indicators.quote[0];
-    const closes= quotes.close.filter(Boolean);
+    const meta  = result.meta;
+    const closes = result.indicators.quote[0].close.filter(Boolean);
     const current   = meta.regularMarketPrice ?? closes.at(-1);
     const prevClose = meta.chartPreviousClose  ?? closes.at(-2);
     const change    = current - prevClose;
     const pct       = (change / prevClose) * 100;
     const dir       = change >= 0 ? '上昇' : '下落';
-    lines.push(
-      `<span class="${change>=0?'up':'down'}">${idx.name}</span>は前日比 ${Math.abs(pct).toFixed(2)}% ${dir}し ${fmt(current, idx.id)} で推移。`
+    marketLines.push(
+      `<span class="${change>=0?'up':'down'}">${idx.name}</span> ${fmt(current,idx.id)}（前日比 ${change>=0?'+':''}${pct.toFixed(2)}%）`
     );
   }
 
   // VIX 解釈
   const vixResult = allData['^VIX'];
+  let vixLine = '';
   if (vixResult) {
     const vix = vixResult.meta.regularMarketPrice ?? vixResult.indicators.quote[0].close.filter(Boolean).at(-1);
-    let sentiment;
-    if      (vix < 15) sentiment = '市場は<span class="up">落ち着いた</span>状態（低ボラティリティ）です。';
-    else if (vix < 25) sentiment = '市場は<span style="color:#f0c040">やや警戒</span>状態にあります。';
-    else if (vix < 35) sentiment = '市場は<span class="down">不安定</span>な状態（高ボラティリティ）です。';
-    else               sentiment = '市場は<span class="down">極度の恐怖</span>状態にあります（VIX 35超）。';
-    lines.push(`VIX ${vix.toFixed(2)} ─ ${sentiment}`);
+    let sentiment, color;
+    if      (vix < 15) { sentiment = '低ボラティリティ・安定';  color = 'var(--green)'; }
+    else if (vix < 25) { sentiment = 'やや警戒';               color = '#d97706'; }
+    else if (vix < 35) { sentiment = '不安定・高ボラティリティ'; color = 'var(--red)'; }
+    else               { sentiment = '極度の恐怖（VIX 35超）';  color = 'var(--red)'; }
+    vixLine = `<span style="font-weight:600">VIX ${vix.toFixed(2)}</span> ─ <span style="color:${color}">${sentiment}</span>`;
   }
 
-  document.getElementById('summary-text').innerHTML = lines.join('<br>');
+  // 考察：相場の方向性からキーワードを推定してニュースを絞り込む
+  const spxResult = allData['^GSPC'];
+  let analysisHtml = '';
+  if (spxResult && newsItems.length > 0) {
+    const spxChange = (spxResult.meta.regularMarketPrice - spxResult.meta.chartPreviousClose) / spxResult.meta.chartPreviousClose * 100;
+    const vix = vixResult?.meta.regularMarketPrice ?? 20;
+
+    // 相場状況に応じたコンテキスト
+    let context = '';
+    if      (spxChange >  1.5) context = '株式市場は大幅上昇。リスクオン相場の様相。';
+    else if (spxChange >  0.3) context = '株式市場はやや上昇。堅調な推移。';
+    else if (spxChange > -0.3) context = '株式市場はほぼ横ばい。方向感に欠ける展開。';
+    else if (spxChange > -1.5) context = '株式市場はやや下落。リスク回避の動き。';
+    else                        context = '株式市場は大幅下落。リスクオフ相場。';
+    if (vix > 25) context += ' VIXが高水準で投資家心理は不安定。';
+
+    const keywordMap = {
+      up:   ['fed','rate','earnings','jobs','gdp','inflation','growth','rally','gain','rise','record','strong','economy','ai','tech'],
+      down: ['tariff','recession','war','crisis','selloff','decline','fall','concern','risk','inflation','deficit','debt','uncertainty'],
+    };
+    const dir = spxChange >= 0 ? 'up' : 'down';
+    const keywords = keywordMap[dir];
+
+    const relevant = newsItems.filter(n =>
+      keywords.some(k => n.title.toLowerCase().includes(k))
+    ).slice(0, 5);
+    const display = relevant.length >= 2 ? relevant : newsItems.slice(0, 5);
+
+    const newsHtml = display.map(n =>
+      `<li><a href="${n.link}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none">${n.title}</a> <span style="color:var(--muted);font-size:0.75rem">— ${n.source}</span></li>`
+    ).join('');
+
+    analysisHtml = `
+      <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
+        <div style="font-weight:600;margin-bottom:6px">💡 変化要因の考察</div>
+        <div style="margin-bottom:10px;color:var(--muted);font-size:0.9rem">${context}</div>
+        <ul style="list-style:none;display:flex;flex-direction:column;gap:6px">${newsHtml}</ul>
+      </div>`;
+  }
+
+  document.getElementById('summary-text').innerHTML = `
+    <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:10px">
+      ${marketLines.map(l => `<span style="background:var(--bg);padding:4px 10px;border-radius:6px;font-size:0.85rem">${l}</span>`).join('')}
+    </div>
+    ${vixLine}
+    ${analysisHtml}
+  `;
 }
 
 // ── チャート描画 ──────────────────────────────────────────────────
@@ -189,7 +266,8 @@ async function loadAll() {
     }
   });
 
-  buildSummary();
+  const newsItems = await fetchNews();
+  buildSummary(newsItems);
   drawChart(activeSymbol);
 
   const now = new Date().toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' });
